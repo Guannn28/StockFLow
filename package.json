@@ -1,0 +1,17 @@
+{
+  "name": "stockflow",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/dev.mjs"
+  },
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "overrides": {
+    "tar": "8.2.3"
+  },
+  "devDependencies": {
+    "prisma": "8.0.1"
+  }
+}

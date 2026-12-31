@@ -1,0 +1,63 @@
+# Dependensi, hasil build, dan cache di semua workspace
+node_modules/
+dist/
+build/
+.npm/
+.npm-cache/
+.cache/
+.vite/
+.vite-temp/
+.eslintcache
+*.tsbuildinfo
+
+# Konfigurasi lokal dan kredensial
+.env
+.env.*
+*.env
+!.env.example
+.npmrc
+.local/
+admin-password
+.pgpass
+pgpass.conf
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Data PostgreSQL dan cadangan lokal. Simpan package-lock.json dan migrasi Prisma.
+pgdata/
+backups/
+package-lock.backup-*.json
+*.bak
+*.dump
+*.dump.gz
+*.backup
+*.backup.sql
+*.sql.gz
+
+# Hasil pengujian, sesi browser, log, dan file sementara
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+**/playwright/.auth/
+logs/
+*.log
+tmp/
+temp/
+*.tmp
+
+# Dokumen internal proyek
+/design.md
+/StockFlow-PRD.md
+/prd.md
+
+# Editor dan sistem operasi
+.idea/
+**/.vscode/*
+!**/.vscode/extensions.json
+!**/.vscode/tasks.json
+.DS_Store
+Thumbs.db
+Desktop.ini

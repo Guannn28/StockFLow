@@ -1,0 +1,175 @@
+// use prisma-8
+
+capabilities {
+  +postgres15
+  +postgresDriver
+}
+
+enum Role {
+  @@type("pg/text@1")
+  ADMIN = "ADMIN"
+  MANAGER = "MANAGER"
+  STAFF = "STAFF"
+}
+
+enum TransactionType {
+  @@type("pg/text@1")
+  RECEIPT = "RECEIPT"
+  ISSUE = "ISSUE"
+  TRANSFER = "TRANSFER"
+  DAMAGE = "DAMAGE"
+  COUNT = "COUNT"
+  ADJUSTMENT = "ADJUSTMENT"
+}
+
+model User {
+  id           Int       @id @default(autoincrement())
+  email        String    @unique
+  name         String
+  passwordHash String
+  role         Role
+  active       Boolean   @default(true)
+  sessions     Session[]
+  transactions InventoryTransaction[]
+  actions      AuditLog[] @relation("AuditActor")
+  changes      AuditLog[] @relation("AuditAccount")
+
+  @@check(expression: sql`email <> '' AND email = lower(btrim(email))`, name: "email_normalized")
+}
+
+model Session {
+  tokenHash String   @id
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+
+  @@index([userId])
+}
+
+model Category {
+  id       Int       @id @default(autoincrement())
+  name     String    @unique
+  products Product[]
+  changes  AuditLog[]
+
+  @@check(expression: sql`btrim(name) <> ''`, name: "category_name_required")
+}
+
+model Product {
+  id         Int      @id @default(autoincrement())
+  sku        String   @unique
+  name       String
+  unit       String
+  active     Boolean  @default(true)
+  categoryId Int
+  category   Category @relation(fields: [categoryId], references: [id])
+  stocks     Stock[]
+  transactions InventoryTransaction[]
+  changes      AuditLog[]
+
+  @@check(expression: sql`sku <> '' AND sku = upper(btrim(sku))`, name: "sku_normalized")
+}
+
+model Warehouse {
+  id     Int     @id @default(autoincrement())
+  code   String  @unique
+  name   String
+  active Boolean @default(true)
+  stocks Stock[]
+  transactions InventoryTransaction[] @relation("Location")
+  incoming     InventoryTransaction[] @relation("Destination")
+  changes      AuditLog[]
+
+  @@check(expression: sql`code <> '' AND code = upper(btrim(code))`, name: "warehouse_code_normalized")
+}
+
+model Stock {
+  productId   Int
+  product     Product   @relation(fields: [productId], references: [id])
+  warehouseId Int
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  quantity    Int       @default(0)
+  minimum     Int       @default(0)
+  movements   StockMovement[]
+  changes     AuditLog[]
+
+  @@id([productId, warehouseId])
+  @@check(expression: sql`quantity >= 0 AND minimum >= 0`, name: "stock_nonnegative")
+}
+
+// id is the receipt number. COUNT stores the physical count, ADJUSTMENT a signed difference.
+model InventoryTransaction {
+  id               Int             @id @default(autoincrement())
+  requestId        String          @unique
+  type             TransactionType
+  actorId          Int
+  actor            User            @relation(fields: [actorId], references: [id])
+  productId        Int
+  product          Product         @relation(fields: [productId], references: [id])
+  warehouseId      Int
+  warehouse        Warehouse       @relation("Location", fields: [warehouseId], references: [id])
+  destinationId    Int?
+  destination      Warehouse?      @relation("Destination", fields: [destinationId], references: [id])
+  quantity         Int
+  expectedQuantity Int?
+  reference        String
+  notes            String?
+  originalId       Int?
+  original         InventoryTransaction?  @relation("Correction", fields: [originalId], references: [id])
+  corrections      InventoryTransaction[] @relation("Correction")
+  createdAt        DateTime        @default(now())
+  movements        StockMovement[]
+
+  @@index([createdAt, id])
+  @@index([productId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([type, createdAt])
+  @@index([originalId])
+  @@check(expression: sql`btrim("requestId") <> '' AND btrim(reference) <> ''`, name: "receipt_required")
+  @@check(expression: sql`(type = 'TRANSFER') = ("destinationId" IS NOT NULL) AND "destinationId" IS DISTINCT FROM "warehouseId"`, name: "transfer_route")
+  @@check(expression: sql`(type = 'COUNT') = ("expectedQuantity" IS NOT NULL) AND coalesce("expectedQuantity", 0) >= 0`, name: "count_snapshot")
+  @@check(expression: sql`(type IN ('RECEIPT', 'ISSUE', 'TRANSFER', 'DAMAGE') AND quantity > 0) OR (type = 'COUNT' AND quantity >= 0) OR (type = 'ADJUSTMENT' AND quantity <> 0)`, name: "transaction_quantity")
+  @@check(expression: sql`(type <> 'ADJUSTMENT' OR "originalId" IS NOT NULL) AND ("originalId" IS NULL OR (type IN ('ADJUSTMENT', 'TRANSFER') AND "originalId" <> id))`, name: "correction_link")
+}
+
+model StockMovement {
+  transactionId Int
+  transaction   InventoryTransaction @relation(fields: [transactionId], references: [id])
+  productId     Int
+  warehouseId   Int
+  stock         Stock @relation(fields: [productId, warehouseId], references: [productId, warehouseId])
+  balanceBefore Int
+  delta         Int
+  balanceAfter  Int
+
+  @@id([transactionId, warehouseId])
+  @@index([warehouseId, productId, transactionId])
+  @@check(expression: sql`"balanceBefore" >= 0 AND "balanceAfter" >= 0 AND delta = "balanceAfter" - "balanceBefore"`, name: "movement_balance")
+}
+
+// Exactly one target. A minimum belongs to a product/warehouse pair.
+model AuditLog {
+  id             Int       @id @default(autoincrement())
+  createdAt      DateTime  @default(now())
+  actorId        Int
+  actor          User      @relation("AuditActor", fields: [actorId], references: [id])
+  action         String
+  userId         Int?
+  user           User?     @relation("AuditAccount", fields: [userId], references: [id])
+  categoryId     Int?
+  category       Category? @relation(fields: [categoryId], references: [id])
+  productId      Int?
+  product        Product?  @relation(fields: [productId], references: [id])
+  warehouseId    Int?
+  warehouse      Warehouse? @relation(fields: [warehouseId], references: [id])
+  stockProductId Int?
+  stockWarehouseId Int?
+  stock          Stock?    @relation(fields: [stockProductId, stockWarehouseId], references: [productId, warehouseId])
+  before         Json?
+  after          Json?
+
+  @@index([createdAt, id])
+  @@index([actorId, createdAt])
+  @@check(expression: sql`num_nonnulls("userId", "categoryId", "productId", "warehouseId", "stockProductId") = 1 AND ("stockProductId" IS NULL) = ("stockWarehouseId" IS NULL)`, name: "audit_one_target")
+  @@check(expression: sql`btrim(action) <> '' AND ("before" IS NOT NULL OR "after" IS NOT NULL)`, name: "audit_values")
+}
